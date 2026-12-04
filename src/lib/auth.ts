@@ -1,4 +1,3 @@
-
 import "server-only";
 
 import { connection } from "next/server";
@@ -24,6 +23,7 @@ type FuncaoInstitucional =
 // ==========================================
 
 export async function obterPerfilAtual() {
+
   await connection();
 
   const supabase = await createClient();
@@ -67,8 +67,6 @@ async function validarAcessoInstitucional(
 
   const supabase = await createClient();
 
-  // Consultar os vinculos ativos do usuario.
-
   const {
     data: vinculos,
     error: vinculoError,
@@ -87,8 +85,6 @@ async function validarAcessoInstitucional(
     redirect("/acesso-negado");
   }
 
-  // Identificar as instituicoes vinculadas.
-
   const escolasIds = [
     ...new Set(
       vinculos.map(
@@ -96,8 +92,6 @@ async function validarAcessoInstitucional(
       )
     ),
   ];
-
-  // Verificar se existe uma instituicao ativa.
 
   const {
     data: escolas,
@@ -119,6 +113,42 @@ async function validarAcessoInstitucional(
 }
 
 // ==========================================
+// VALIDAR MATRICULA DO ALUNO
+// ==========================================
+
+async function validarAcessoAluno(): Promise<void> {
+
+  const supabase = await createClient();
+
+  const {
+    data: autorizado,
+    error,
+  } = await supabase.rpc(
+    "sou_aluno_com_matricula_ativa"
+  );
+
+  // Negar acesso em caso de falha na consulta.
+
+  if (error) {
+
+    console.error(
+      "AUTH: Falha na validacao da matricula.",
+      error.code
+    );
+
+    redirect("/acesso-negado");
+  }
+
+  // Autorizar somente quando o banco retornar true.
+
+  if (autorizado !== true) {
+
+    redirect("/acesso-negado");
+
+  }
+}
+
+// ==========================================
 // EXIGIR PERFIL E PERMISSOES
 // ==========================================
 
@@ -131,19 +161,31 @@ export async function exigirPerfil(
   // Impedir acesso a outros tipos de painel.
 
   if (perfil.tipo !== tipo) {
+
     redirect("/acesso-negado");
+
   }
 
-  // Validar o acesso institucional.
+  // Validar gestores e professores.
 
   if (
     tipo === "gestor" ||
     tipo === "professor"
   ) {
+
     await validarAcessoInstitucional(
       perfil.id,
       tipo
     );
+
+  }
+
+  // Validar a situacao escolar do aluno.
+
+  if (tipo === "aluno") {
+
+    await validarAcessoAluno();
+
   }
 
   return perfil;
