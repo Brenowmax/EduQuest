@@ -128,12 +128,12 @@ async function PainelProtegido() {
       descricao: "Cadastro e gerenciamento dos docentes.",
       href: "/painel/gestor/professores",
     },
-    {
-      nome: "Alunos",
-      descricao: "Cadastro e importação via Excel.",
-      href: null,
-    },
-    {
+  {
+  nome: "Alunos",
+  descricao: "Cadastro e importação via Excel.",
+  href: "/painel/gestor/alunos",
+},
+   {
       nome: "Tutoria",
       descricao: "Organização dos tutores e tutorados.",
       href: "/painel/gestor/tutores",

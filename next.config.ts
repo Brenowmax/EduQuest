@@ -1,12 +1,21 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+
+  // SEGURANCA DOS LOGS
+
+  logging: {
+    serverFunctions: false,
+  },
+
   experimental: {
     agentFeedback: true,
   },
+
   cacheComponents: true,
+
   partialPrefetching: true,
+
   turbopack: {
     rules: {
       "*.css": {
