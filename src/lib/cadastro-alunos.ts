@@ -1,4 +1,3 @@
-
 import "server-only";
 
 import { revalidatePath } from "next/cache";
@@ -8,27 +7,85 @@ import { exigirPerfil } from "@/src/lib/auth";
 import { createClient } from "@/src/lib/supabase/server";
 import { createAdminClient } from "@/src/lib/supabase/admin";
 
-type Resultado = {
+import {
+  renovarImportacao,
+  type BloqueioImportacao,
+} from "@/src/lib/controle-importacoes";
+
+// ==========================================
+// TIPOS
+// ==========================================
+
+export type ResultadoCadastroAluno = {
   sucesso: boolean;
   mensagem: string;
+  situacao:
+    | "cadastrado"
+    | "rejeitado"
+    | "incerto"
+    | "interrompido";
 };
 
-function idValido(id: string): boolean {
+// ==========================================
+// FUNCOES AUXILIARES
+// ==========================================
+
+function idValido(id: unknown): id is string {
+
   return (
     typeof id === "string" &&
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)
   );
+
 }
 
 function normalizarRA(ra: string): string {
+
   return ra
     .trim()
     .replace(/[\s.\-]+/g, "")
     .toUpperCase();
+
+}
+
+function rejeitado(
+  mensagem: string
+): ResultadoCadastroAluno {
+
+  return {
+    sucesso: false,
+    situacao: "rejeitado",
+    mensagem,
+  };
+
+}
+
+function incerto(
+  mensagem: string
+): ResultadoCadastroAluno {
+
+  return {
+    sucesso: false,
+    situacao: "incerto",
+    mensagem,
+  };
+
+}
+
+function interrompido(
+  mensagem: string
+): ResultadoCadastroAluno {
+
+  return {
+    sucesso: false,
+    situacao: "interrompido",
+    mensagem,
+  };
+
 }
 
 // ==========================================
-// CADASTRAR ALUNO
+// SERVICO CENTRAL DE CADASTRO
 // ==========================================
 
 export async function cadastrarAluno(
@@ -37,8 +94,9 @@ export async function cadastrarAluno(
   turmaId: string,
   nome: string,
   ra: string,
-  senha: string
-): Promise<Resultado> {
+  senha: string,
+  bloqueio?: BloqueioImportacao
+): Promise<ResultadoCadastroAluno> {
 
   // ========================================
   // VALIDAR GESTOR AUTENTICADO
@@ -58,38 +116,67 @@ export async function cadastrarAluno(
     typeof ra !== "string" ||
     typeof senha !== "string"
   ) {
-    return {
-      sucesso: false,
-      mensagem: "Dados inválidos.",
-    };
+
+    return rejeitado(
+      "Dados inválidos."
+    );
+
   }
 
   nome = nome.trim();
   ra = normalizarRA(ra);
 
-  if (nome.length < 3 || nome.length > 150) {
-    return {
-      sucesso: false,
-      mensagem: "Informe um nome válido.",
-    };
+  if (
+    nome.length < 3 ||
+    nome.length > 150
+  ) {
+
+    return rejeitado(
+      "Informe um nome válido."
+    );
+
   }
 
-  if (!/^[0-9A-Z]+$/.test(ra)) {
-    return {
-      sucesso: false,
-      mensagem: "Informe um RA válido.",
-    };
+  if (
+    !/^[0-9A-Z]+$/.test(ra) ||
+    ra.length > 254
+  ) {
+
+    return rejeitado(
+      "Informe um RA válido."
+    );
+
   }
 
   if (
     senha.length < 12 ||
     Buffer.byteLength(senha, "utf8") > 72
   ) {
-    return {
-      sucesso: false,
-      mensagem:
-        "A senha deve possuir pelo menos 12 caracteres e no máximo 72 bytes.",
-    };
+
+    return rejeitado(
+      "A senha deve possuir pelo menos 12 caracteres e no máximo 72 bytes."
+    );
+
+  }
+
+  // ========================================
+  // VALIDAR CONTEXTO DA IMPORTACAO
+  // ========================================
+
+  if (bloqueio) {
+
+    if (
+      bloqueio.escolaId !== escolaId ||
+      bloqueio.gestorId !== gestor.id ||
+      !idValido(bloqueio.token)
+    ) {
+
+      return interrompido(
+        "Importação não autorizada."
+      );
+
+    }
+
   }
 
   // ========================================
@@ -108,17 +195,20 @@ export async function cadastrarAluno(
     }
   );
 
-  if (autorizacaoError || autorizado !== true) {
+  if (
+    autorizacaoError ||
+    autorizado !== true
+  ) {
 
-    console.error("ERRO AUTORIZACAO ALUNO:", {
-      codigo: autorizacaoError?.code,
-    });
+    console.error(
+      "ALUNO: Falha na autorização institucional.",
+      { codigo: autorizacaoError?.code }
+    );
 
-    return {
-      sucesso: false,
-      mensagem:
-        "Você não possui autorização para cadastrar alunos nesta instituição.",
-    };
+    return interrompido(
+      "Você não possui autorização para cadastrar alunos nesta instituição."
+    );
+
   }
 
   // ========================================
@@ -137,11 +227,11 @@ export async function cadastrarAluno(
     .maybeSingle();
 
   if (anoError || !anoLetivo) {
-    return {
-      sucesso: false,
-      mensagem:
-        "O ano letivo está inativo ou indisponível.",
-    };
+
+    return interrompido(
+      "O ano letivo está inativo ou indisponível."
+    );
+
   }
 
   // ========================================
@@ -160,12 +250,20 @@ export async function cadastrarAluno(
     .eq("ativa", true)
     .maybeSingle();
 
-  if (turmaError || !turma) {
-    return {
-      sucesso: false,
-      mensagem:
-        "A turma está inativa ou indisponível.",
-    };
+  if (turmaError) {
+
+    return interrompido(
+      "Não foi possível validar a turma."
+    );
+
+  }
+
+  if (!turma) {
+
+    return rejeitado(
+      "A turma está inativa ou indisponível."
+    );
+
   }
 
   // ========================================
@@ -189,23 +287,52 @@ export async function cadastrarAluno(
 
   if (raError) {
 
-    console.error("ERRO CONSULTA RA:", {
-      codigo: raError.code,
-    });
+    console.error(
+      "ALUNO: Falha na consulta de RA.",
+      { codigo: raError.code }
+    );
 
-    return {
-      sucesso: false,
-      mensagem:
-        "Não foi possível validar o cadastro.",
-    };
+    return interrompido(
+      "Não foi possível validar o cadastro."
+    );
+
   }
 
   if (raExistente) {
-    return {
-      sucesso: false,
-      mensagem:
-        "Não foi possível cadastrar o aluno com o RA informado. Solicite uma verificação administrativa.",
-    };
+
+    return rejeitado(
+      "Não foi possível cadastrar o aluno com o RA informado. Solicite uma verificação administrativa."
+    );
+
+  }
+
+  // ========================================
+  // RENOVAR BLOQUEIO ANTES DE CRIAR CONTA
+  // ========================================
+
+  if (bloqueio) {
+
+    try {
+
+      const renovado =
+        await renovarImportacao(bloqueio);
+
+      if (!renovado) {
+
+        return interrompido(
+          "O bloqueio da importação não está mais disponível."
+        );
+
+      }
+
+    } catch {
+
+      return interrompido(
+        "Não foi possível confirmar o bloqueio da importação."
+      );
+
+    }
+
   }
 
   // ========================================
@@ -216,30 +343,34 @@ export async function cadastrarAluno(
     `aluno-${randomUUID()}@eduquest.invalid`;
 
   // ========================================
-  // CRIAR CONTA NO SUPABASE AUTH
+  // CRIAR CONTA DE AUTENTICACAO
   // ========================================
 
   const {
     data: conta,
     error: contaError,
   } = await admin.auth.admin.createUser({
+
     email: identificadorAuth,
     password: senha,
     email_confirm: true,
+
   });
 
   if (contaError || !conta?.user) {
 
-    console.error("ERRO AUTH ALUNO:", {
-      codigo: contaError?.code,
-      status: contaError?.status,
-    });
+    console.error(
+      "ALUNO: Falha na criação da conta.",
+      {
+        codigo: contaError?.code,
+        status: contaError?.status,
+      }
+    );
 
-    return {
-      sucesso: false,
-      mensagem:
-        "Não foi possível confirmar a criação da conta. Solicite uma verificação administrativa antes de repetir o cadastro.",
-    };
+    return incerto(
+      "Não foi possível confirmar a criação da conta. Solicite uma verificação administrativa antes de repetir o cadastro."
+    );
+
   }
 
   const usuarioId = conta.user.id;
@@ -249,25 +380,43 @@ export async function cadastrarAluno(
   );
 
   // ========================================
-  // REGISTRAR PERFIL, LOGIN E MATRICULA
+  // PREPARAR REGISTRO SQL
+  // ========================================
+
+  const parametros = {
+
+    p_gestor_id: gestor.id,
+    p_usuario_id: usuarioId,
+    p_nome: nome,
+    p_ra: ra,
+    p_identificador_auth: identificadorAuth,
+    p_escola_id: escolaId,
+    p_ano_letivo_id: anoLetivoId,
+    p_turma_id: turmaId,
+
+  };
+
+  // ========================================
+  // CADASTRO INDIVIDUAL OU EM LOTE
   // ========================================
 
   const {
     data: matriculaId,
     error: registroError,
-  } = await admin.rpc(
-    "registrar_novo_aluno",
-    {
-      p_gestor_id: gestor.id,
-      p_usuario_id: usuarioId,
-      p_nome: nome,
-      p_ra: ra,
-      p_identificador_auth: identificadorAuth,
-      p_escola_id: escolaId,
-      p_ano_letivo_id: anoLetivoId,
-      p_turma_id: turmaId,
-    }
-  );
+  } = bloqueio
+
+    ? await admin.rpc(
+        "registrar_aluno_importacao",
+        {
+          ...parametros,
+          p_token: bloqueio.token,
+        }
+      )
+
+    : await admin.rpc(
+        "registrar_novo_aluno",
+        parametros
+      );
 
   // ========================================
   // TRATAR FALHAS NO REGISTRO
@@ -275,9 +424,10 @@ export async function cadastrarAluno(
 
   if (registroError) {
 
-    console.error("ERRO SQL ALUNO:", {
-      codigo: registroError.code,
-    });
+    console.error(
+      "ALUNO: Falha no registro SQL.",
+      { codigo: registroError.code }
+    );
 
     const {
       data: perfilCriado,
@@ -288,10 +438,8 @@ export async function cadastrarAluno(
       .eq("id", usuarioId)
       .maybeSingle();
 
-    const codigo = registroError.code ?? "";
-
-    // Somente compensar erros SQL conhecidos
-    // que indicam rejeicao da operacao.
+    const codigo =
+      registroError.code ?? "";
 
     const falhaSqlConfirmada =
       codigo === "P0001" ||
@@ -300,16 +448,20 @@ export async function cadastrarAluno(
       codigo === "23514" ||
       codigo === "23502";
 
+    // REMOVER SOMENTE CONTAS TEMPORARIAS
+    // CUJO REGISTRO SQL FOI REJEITADO
+
     if (
       falhaSqlConfirmada &&
       !verificacaoError &&
       !perfilCriado
     ) {
 
-      const { error: exclusaoError } =
-        await admin.auth.admin.deleteUser(
-          usuarioId
-        );
+      const {
+        error: exclusaoError,
+      } = await admin.auth.admin.deleteUser(
+        usuarioId
+      );
 
       if (!exclusaoError) {
 
@@ -317,63 +469,89 @@ export async function cadastrarAluno(
           "ALUNO: Conta temporaria removida."
         );
 
-        return {
-          sucesso: false,
-          mensagem:
-            "Não foi possível registrar o aluno. A conta temporária foi removida.",
-        };
+        if (bloqueio) {
+
+          return interrompido(
+            "O registro SQL foi rejeitado e a conta temporária foi removida. A importação foi interrompida por segurança."
+          );
+
+        }
+
+        return rejeitado(
+          "Não foi possível registrar o aluno. A conta temporária foi removida."
+        );
+
       }
 
       console.error(
-        "ERRO AO REMOVER CONTA TEMPORARIA:",
+        "ALUNO: Falha ao remover conta temporaria.",
         {
           codigo: exclusaoError.code,
           status: exclusaoError.status,
         }
       );
+
     }
 
-    return {
-      sucesso: false,
-      mensagem:
-        "Não foi possível confirmar o cadastro. Solicite uma verificação administrativa antes de tentar novamente.",
-    };
-  }
-
-  // ========================================
-  // CONFIRMAR RETORNO DA MATRICULA
-  // ========================================
-
-  if (
-    typeof matriculaId !== "string" ||
-    !idValido(matriculaId)
-  ) {
-
-    console.error(
-      "ALUNO: Retorno inesperado da matricula."
+    return incerto(
+      "Não foi possível confirmar o cadastro. Solicite uma verificação administrativa antes de tentar novamente."
     );
 
-    return {
-      sucesso: false,
-      mensagem:
-        "O resultado do cadastro não pôde ser confirmado. Solicite uma verificação administrativa.",
-    };
   }
 
   // ========================================
-  // CADASTRO CONCLUIDO
+  // CONFIRMAR MATRICULA
   // ========================================
+
+  if (!idValido(matriculaId)) {
+
+    return incerto(
+      "O resultado do cadastro não pôde ser confirmado. Solicite uma verificação administrativa."
+    );
+
+  }
 
   console.info(
     "ALUNO: Perfil, login e matricula registrados."
   );
 
-  revalidatePath("/painel/gestor");
-  revalidatePath("/painel/gestor/alunos");
+  // ========================================
+  // ATUALIZAR PAINEL NO CADASTRO INDIVIDUAL
+  // ========================================
+
+  if (!bloqueio) {
+
+    try {
+
+      revalidatePath("/painel/gestor");
+
+      revalidatePath(
+        "/painel/gestor/alunos"
+      );
+
+    } catch {
+
+      console.warn(
+        "ALUNO: Cadastro concluido, mas a atualizacao do painel falhou."
+      );
+
+    }
+
+  }
+
+  // ========================================
+  // RESULTADO FINAL
+  // ========================================
 
   return {
+
     sucesso: true,
+
+    situacao: "cadastrado",
+
     mensagem:
       `Aluno ${nome} cadastrado com sucesso!`,
+
   };
+
 }

@@ -3,9 +3,7 @@
 // ==========================================
 
 export const LIMITE_ALUNOS_IMPORTACAO = 100;
-
-export const LIMITE_ARQUIVO_BYTES =
-  5 * 1024 * 1024;
+export const LIMITE_ARQUIVO_BYTES = 5 * 1024 * 1024;
 
 export const CABECALHOS = [
   "RA",
@@ -42,6 +40,20 @@ export type ResultadoImportacao = {
   total: number;
   validos: number;
   invalidos: number;
+};
+
+export type RegistroCadastro = {
+  linha: number;
+  ra: string;
+  nome: string;
+  turmaId: string;
+  senha: string;
+};
+
+export type RegistroValidado = {
+  linha: number;
+  valido: boolean;
+  erros: string[];
 };
 
 // ==========================================
@@ -92,21 +104,19 @@ export async function baixarModeloAlunos(): Promise<void> {
     ]
   );
 
-  const dados = [
-    cabecalho,
-    ...linhas,
-  ];
-
-  await writeExcelFile(dados, {
-    sheet: "Alunos",
-    columns: [
-      { width: 22 },
-      { width: 45 },
-      { width: 12 },
-      { width: 12 },
-      { width: 30 },
-    ],
-  }).toFile("EduQuest_Modelo_Alunos.xlsx");
+  await writeExcelFile(
+    [cabecalho, ...linhas],
+    {
+      sheet: "Alunos",
+      columns: [
+        { width: 22 },
+        { width: 45 },
+        { width: 12 },
+        { width: 12 },
+        { width: 30 },
+      ],
+    }
+  ).toFile("EduQuest_Modelo_Alunos.xlsx");
 
 }
 
@@ -178,43 +188,23 @@ function celulaVazia(valor: unknown): boolean {
 }
 
 // ==========================================
-// LER PLANILHA
+// LER REGISTROS DO EXCEL
 // ==========================================
 
-export async function lerPlanilhaAlunos(
-  arquivo: File,
-  anoLetivoId: string,
-  turmas: TurmaImportacao[]
-): Promise<ResultadoImportacao> {
-
-  // VALIDAR ARQUIVO
-
-  if (!anoLetivoId) {
-
-    throw new Error(
-      "Selecione o ano letivo."
-    );
-
-  }
+async function lerRegistros(arquivo: File) {
 
   if (
-    !arquivo.name
-      .toLowerCase()
-      .endsWith(".xlsx")
+    !arquivo.name.toLowerCase().endsWith(".xlsx")
   ) {
-
     throw new Error(
       "Selecione um arquivo no formato .xlsx."
     );
-
   }
 
   if (arquivo.size > LIMITE_ARQUIVO_BYTES) {
-
     throw new Error(
       "O arquivo excede o limite de 5 MB."
     );
-
   }
 
   const { readSheet } =
@@ -223,23 +213,16 @@ export async function lerPlanilhaAlunos(
   const linhas = await readSheet(arquivo);
 
   if (linhas.length === 0) {
-
-    throw new Error(
-      "A planilha está vazia."
-    );
-
+    throw new Error("A planilha está vazia.");
   }
-
-  // VALIDAR CABECALHOS
 
   const cabecalho = linhas[0];
 
   const cabecalhosCorretos =
     CABECALHOS.every(
       (titulo, indice) =>
-        normalizarCabecalho(
-          cabecalho[indice]
-        ) === normalizarCabecalho(titulo)
+        normalizarCabecalho(cabecalho[indice]) ===
+        normalizarCabecalho(titulo)
     );
 
   if (
@@ -248,14 +231,10 @@ export async function lerPlanilhaAlunos(
       (valor) => !celulaVazia(valor)
     )
   ) {
-
     throw new Error(
-      "Cabeçalhos inválidos. Utilize a planilha padrão do EduQuest."
+      "Cabeçalhos inválidos. Utilize o modelo EduQuest."
     );
-
   }
-
-  // IGNORAR LINHAS VAZIAS
 
   const registros = linhas
     .slice(1)
@@ -270,79 +249,76 @@ export async function lerPlanilhaAlunos(
     );
 
   if (registros.length === 0) {
-
     throw new Error(
       "Nenhum aluno encontrado na planilha."
     );
-
   }
 
   if (
     registros.length >
     LIMITE_ALUNOS_IMPORTACAO
   ) {
-
     throw new Error(
       "A planilha excede o limite de 100 alunos."
     );
-
   }
 
-  // TURMAS DO ANO SELECIONADO
+  return registros;
+
+}
+
+// ==========================================
+// VALIDAR REGISTROS
+// ==========================================
+
+function analisarRegistros(
+  registros: Awaited<ReturnType<typeof lerRegistros>>,
+  anoLetivoId: string,
+  turmas: TurmaImportacao[]
+): ResultadoImportacao {
+
+  if (!anoLetivoId) {
+    throw new Error("Selecione o ano letivo.");
+  }
 
   const turmasDisponiveis = turmas.filter(
     (turma) =>
       turma.ano_letivo_id === anoLetivoId
   );
 
-  // CONTABILIZAR RAS REPETIDOS
-
-  const contagemRAs =
-    new Map<string, number>();
+  const contagemRAs = new Map<string, number>();
 
   for (const { valores } of registros) {
 
     const ra = normalizarRA(valores[0]);
 
     if (ra) {
-
       contagemRAs.set(
         ra,
         (contagemRAs.get(ra) ?? 0) + 1
       );
-
     }
 
   }
-
-  // VALIDAR REGISTROS
 
   const alunos: AlunoImportacao[] =
     registros.map(({ valores, linha }) => {
 
       const erros: string[] = [];
 
-      const ra =
-        normalizarRA(valores[0]);
+      const ra = normalizarRA(valores[0]);
+      const nome = texto(valores[1]);
+      const serie = Number(texto(valores[2]));
 
-      const nome =
-        texto(valores[1]);
-
-      const serie =
-        Number(texto(valores[2]));
-
-      const turma =
-        normalizarTurma(
-          valores[3],
-          serie
-        );
+      const turma = normalizarTurma(
+        valores[3],
+        serie
+      );
 
       const senha =
         typeof valores[4] === "string"
           ? valores[4]
           : "";
-
-      // RA
 
       if (!ra) {
 
@@ -351,117 +327,82 @@ export async function lerPlanilhaAlunos(
       } else {
 
         if (typeof valores[0] !== "string") {
-
           erros.push(
             "O RA deve estar formatado como texto."
           );
-
         }
 
         if (
           !/^[0-9A-Z]+$/.test(ra) ||
           ra.length > 254
         ) {
-
           erros.push("RA inválido.");
-
         }
 
         if ((contagemRAs.get(ra) ?? 0) > 1) {
-
-          erros.push(
-            "RA duplicado na planilha."
-          );
-
+          erros.push("RA duplicado na planilha.");
         }
 
       }
-
-      // NOME
 
       if (
         typeof valores[1] !== "string" ||
         nome.length < 3 ||
         nome.length > 150
       ) {
-
         erros.push("Nome inválido.");
-
       }
-
-      // SERIE
 
       if (
         !Number.isInteger(serie) ||
         serie < 1 ||
         serie > 9
       ) {
-
         erros.push("Série inválida.");
-
       }
 
-      // TURMA
-
-      const turmasEncontradas =
-        turmasDisponiveis.filter(
-          (item) =>
-            item.nome === turma &&
-            item.serie === serie
-        );
+      const encontradas = turmasDisponiveis.filter(
+        (item) =>
+          item.nome === turma &&
+          item.serie === serie
+      );
 
       const turmaEncontrada =
-        turmasEncontradas.length === 1
-          ? turmasEncontradas[0]
+        encontradas.length === 1
+          ? encontradas[0]
           : null;
 
       if (!turmaEncontrada) {
 
         erros.push(
-          turmasEncontradas.length > 1
+          encontradas.length > 1
             ? "Turma ambígua."
             : "Turma inexistente no ano letivo."
         );
 
       }
 
-      // SENHA
-
-      const tamanhoSenhaBytes =
-        new TextEncoder()
-          .encode(senha).length;
-
       if (senha.trim().length < 12) {
-
         erros.push(
           "A senha deve possuir pelo menos 12 caracteres."
         );
-
       }
 
-      if (tamanhoSenhaBytes > 72) {
-
-        erros.push(
-          "A senha excede 72 bytes."
-        );
-
+      if (
+        new TextEncoder().encode(senha).length > 72
+      ) {
+        erros.push("A senha excede 72 bytes.");
       }
-
-      // COLUNAS EXTRAS
 
       if (
         valores.slice(5).some(
           (valor) => !celulaVazia(valor)
         )
       ) {
-
         erros.push(
           "Existem dados em colunas não previstas."
         );
-
       }
-
-      // NAO RETORNAR SENHAS NA PRE-VISUALIZACAO
 
       return {
         linha,
@@ -486,5 +427,113 @@ export async function lerPlanilhaAlunos(
     validos,
     invalidos: alunos.length - validos,
   };
+
+}
+
+// ==========================================
+// PRE-VISUALIZACAO SEM SENHAS
+// ==========================================
+
+export async function lerPlanilhaAlunos(
+  arquivo: File,
+  anoLetivoId: string,
+  turmas: TurmaImportacao[]
+): Promise<ResultadoImportacao> {
+
+  const registros = await lerRegistros(arquivo);
+
+  return analisarRegistros(
+    registros,
+    anoLetivoId,
+    turmas
+  );
+
+}
+
+// ==========================================
+// PREPARAR CADASTRO DEFINITIVO
+// ==========================================
+
+export async function prepararCadastroAlunos(
+  arquivo: File,
+  anoLetivoId: string,
+  turmas: TurmaImportacao[],
+  resultadoOriginal: ResultadoImportacao,
+  linhasAprovadas: number[]
+): Promise<RegistroCadastro[]> {
+
+  const registros = await lerRegistros(arquivo);
+
+  const novaAnalise = analisarRegistros(
+    registros,
+    anoLetivoId,
+    turmas
+  );
+
+  // CONFIRMAR QUE OS DADOS NAO MUDARAM
+
+  if (
+    JSON.stringify(novaAnalise) !==
+    JSON.stringify(resultadoOriginal)
+  ) {
+    throw new Error(
+      "Os registros foram alterados. Analise novamente a planilha."
+    );
+  }
+
+  const aprovadas = new Set(linhasAprovadas);
+
+  if (
+    aprovadas.size === 0 ||
+    aprovadas.size !== linhasAprovadas.length
+  ) {
+    throw new Error(
+      "Nenhum registro válido para cadastro."
+    );
+  }
+
+  const dados: RegistroCadastro[] = [];
+
+  for (const aluno of novaAnalise.alunos) {
+
+    if (!aprovadas.has(aluno.linha)) {
+      continue;
+    }
+
+    if (!aluno.valido || !aluno.turmaId) {
+      throw new Error(
+        "Um registro aprovado tornou-se inválido."
+      );
+    }
+
+    const registro = registros.find(
+      (item) => item.linha === aluno.linha
+    );
+
+    const senha = registro?.valores[4];
+
+    if (typeof senha !== "string") {
+      throw new Error(
+        "Senha inválida na planilha."
+      );
+    }
+
+    dados.push({
+      linha: aluno.linha,
+      ra: aluno.ra,
+      nome: aluno.nome,
+      turmaId: aluno.turmaId,
+      senha,
+    });
+
+  }
+
+  if (dados.length !== aprovadas.size) {
+    throw new Error(
+      "Não foi possível confirmar os registros selecionados."
+    );
+  }
+
+  return dados;
 
 }
