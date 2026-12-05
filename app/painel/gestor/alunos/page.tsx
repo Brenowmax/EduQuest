@@ -8,6 +8,7 @@ import { createClient } from "@/src/lib/supabase/server";
 import BotaoSair from "@/src/components/BotaoSair";
 import FormularioAluno from "@/src/components/FormularioAluno";
 import ListaAlunos from "@/src/components/ListaAlunos";
+import ImportacaoAlunos from "@/src/components/ImportacaoAlunos";
 
 type Aluno = {
   id: string;
@@ -419,29 +420,12 @@ async function PaginaProtegida() {
 
               {/* IMPORTACAO EM LOTE */}
 
-              <section className="mb-6 rounded-xl border border-slate-700 bg-slate-900 p-6">
-
-                <div className="flex flex-wrap items-center justify-between gap-4">
-
-                  <div>
-
-                    <h2 className="text-xl font-bold text-amber-400">
-                      Importação em lote
-                    </h2>
-
-                    <p className="mt-2 text-sm text-slate-400">
-                      Cadastro de alunos por planilha Excel.
-                    </p>
-
-                  </div>
-
-                  <span className="rounded-lg border border-slate-600 px-4 py-2 text-sm text-slate-400">
-                    Em desenvolvimento
-                  </span>
-
-                </div>
-
-              </section>
+<ImportacaoAlunos
+  escolaId={escola.id}
+  escolaNome={escola.nome}
+  anosLetivos={anosAtivos}
+  turmas={turmasAtivas}
+/>
 
               {/* LISTAGEM E HISTORICO */}
 
