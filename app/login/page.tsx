@@ -47,10 +47,12 @@ export default function LoginPage() {
       ) {
 
         setMensagem(
-          "Não foi possível entrar. Verifique suas credenciais."
-        );
+  resposta.status === 429
+    ? "Muitas tentativas de acesso. Tente novamente mais tarde."
+    : "Não foi possível entrar. Verifique suas credenciais."
+);
 
-        return;
+return;
       }
 
       setSenha("");

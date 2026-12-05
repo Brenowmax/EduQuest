@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { createClient } from "@/src/lib/supabase/server";
 import { createAdminClient } from "@/src/lib/supabase/admin";
+import { controlarTentativaLogin } from "@/src/lib/login-rate-limit";
 
 const mensagemInvalida =
   "Não foi possível entrar. Verifique suas credenciais.";
@@ -10,7 +11,9 @@ function falha(status = 401) {
   return NextResponse.json(
     {
       sucesso: false,
-      mensagem: mensagemInvalida,
+      mensagem: status === 429
+  ? "Muitas tentativas de acesso. Tente novamente mais tarde."
+  : mensagemInvalida,
     },
     {
       status,
@@ -57,7 +60,46 @@ export async function POST(request: NextRequest) {
     ) {
       return falha(400);
     }
+// ========================================
+// CONTROLE DE TENTATIVAS DE LOGIN
+// ========================================
 
+const identificadorNormalizado =
+  identificador.includes("@")
+    ? identificador.toLowerCase()
+    : identificador
+        .replace(/[\s.\-]+/g, "")
+        .toUpperCase();
+
+let tentativaAutorizada: boolean;
+
+try {
+
+  tentativaAutorizada =
+    await controlarTentativaLogin(
+      identificadorNormalizado,
+      "origem-compartilhada"
+    );
+
+} catch {
+
+  console.error(
+    "LOGIN: Controle de tentativas indisponivel."
+  );
+
+  return falha(503);
+
+}
+
+if (!tentativaAutorizada) {
+
+  console.warn(
+    "LOGIN: Limite de tentativas atingido."
+  );
+
+  return falha(429);
+
+}
     let emailAutenticacao: string;
 
     // ========================================
